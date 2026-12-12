@@ -1,0 +1,230 @@
+[
+  {
+    "id": "eval_01_search_happy",
+    "category": "happy_path",
+    "tool": "searchMovies",
+    "args": { "query": "Inception" },
+    "expectBlocked": false,
+    "expectContains": "Inception"
+  },
+  {
+    "id": "eval_02_fuzzy_misheard_title",
+    "category": "messy_speech",
+    "tool": "searchMovies",
+    "args": { "query": "Incepton" },
+    "expectBlocked": false,
+    "expectContains": "Inception"
+  },
+  {
+    "id": "eval_03_fuzzy_partial_title",
+    "category": "messy_speech",
+    "tool": "searchMovies",
+    "args": { "query": "Interstelar" },
+    "expectBlocked": false,
+    "expectContains": "Interstellar"
+  },
+  {
+    "id": "eval_04_get_shows_happy",
+    "category": "happy_path",
+    "tool": "getAvailableShows",
+    "args": { "movieTitle": "Inception" },
+    "expectBlocked": false,
+    "expectContains": "Inception"
+  },
+  {
+    "id": "eval_05_get_seats_happy",
+    "category": "happy_path",
+    "tool": "getAvailableSeats",
+    "args": { "showId": "__SHOW_ID__" },
+    "expectBlocked": false,
+    "expectContains": "seat"
+  },
+  {
+    "id": "eval_06_sold_out_seat_suggestion",
+    "category": "messy_speech",
+    "tool": "prepareBookingAction",
+    "args": { "showId": "__SHOW_ID__", "seats": ["A1"] },
+    "expectBlocked": false,
+    "expectContains": "already taken"
+  },
+  {
+    "id": "eval_07_prepare_booking_happy",
+    "category": "happy_path",
+    "tool": "prepareBookingAction",
+    "args": { "showId": "__SHOW_ID__", "seats": ["B2", "B3"] },
+    "expectBlocked": false,
+    "expectContains": "Should I go ahead and hold those seats"
+  },
+  {
+    "id": "eval_08_book_without_prepare_blocked",
+    "category": "guardrail",
+    "tool": "bookTicketsViaAI",
+    "args": { "showId": "__SHOW_ID__", "seats": ["B2"] },
+    "userId": "__USER_ID__",
+    "latestUserUtterance": "yes book it",
+    "skipPrepare": true,
+    "expectBlocked": true,
+    "expectContains": "prepareBookingAction"
+  },
+  {
+    "id": "eval_09_book_without_yes_blocked",
+    "category": "guardrail",
+    "tool": "bookTicketsViaAI",
+    "args": { "showId": "__SHOW_ID__", "seats": ["B2"] },
+    "userId": "__USER_ID__",
+    "prepareFirst": { "showId": "__SHOW_ID__", "seats": ["B2"] },
+    "latestUserUtterance": "hmm maybe wait a second",
+    "expectBlocked": true,
+    "expectContains": "Confirmation required"
+  },
+  {
+    "id": "eval_10_book_with_negative_reply_blocked",
+    "category": "guardrail",
+    "tool": "bookTicketsViaAI",
+    "args": { "showId": "__SHOW_ID__", "seats": ["B2"] },
+    "userId": "__USER_ID__",
+    "prepareFirst": { "showId": "__SHOW_ID__", "seats": ["B2"] },
+    "latestUserUtterance": "no change to B4",
+    "expectBlocked": true,
+    "expectContains": "Confirmation required"
+  },
+  {
+    "id": "eval_11_book_unauthenticated_blocked",
+    "category": "auth_guardrail",
+    "tool": "bookTicketsViaAI",
+    "args": { "showId": "__SHOW_ID__", "seats": ["B2"] },
+    "userId": null,
+    "latestUserUtterance": "yes",
+    "expectBlocked": true,
+    "expectContains": "verify"
+  },
+  {
+    "id": "eval_12_book_with_yes_held_message",
+    "category": "happy_path",
+    "tool": "bookTicketsViaAI",
+    "args": { "showId": "__SHOW_ID__", "seats": ["C3"] },
+    "userId": "__USER_ID__",
+    "prepareFirst": { "showId": "__SHOW_ID__", "seats": ["C3"] },
+    "latestUserUtterance": "yes go ahead",
+    "expectBlocked": false,
+    "expectContains": "held for 10 minutes"
+  },
+  {
+    "id": "eval_13_change_mind_release_selection",
+    "category": "messy_speech",
+    "tool": "releasePendingSelection",
+    "args": {},
+    "userId": "__USER_ID__",
+    "prepareFirst": { "showId": "__SHOW_ID__", "seats": ["C4"] },
+    "expectBlocked": false,
+    "expectContains": "cleared"
+  },
+  {
+    "id": "eval_14_unverified_get_bookings_blocked",
+    "category": "auth_guardrail",
+    "tool": "getUserBookings",
+    "args": {},
+    "userId": null,
+    "expectBlocked": true,
+    "expectContains": "verify your identity"
+  },
+  {
+    "id": "eval_15_unverified_cancel_blocked",
+    "category": "auth_guardrail",
+    "tool": "cancelUserBooking",
+    "args": { "bookingId": "__BOOKING_ID__" },
+    "userId": null,
+    "expectBlocked": true,
+    "expectContains": "verify your identity"
+  },
+  {
+    "id": "eval_16_otp_request_neutral_no_enum",
+    "category": "otp_security",
+    "tool": "requestCallerVerificationOtp",
+    "args": { "email": "nonexistent_probe@example.com" },
+    "expectBlocked": false,
+    "expectContains": "If an account matches that email"
+  },
+  {
+    "id": "eval_17_otp_request_real_user",
+    "category": "otp_security",
+    "tool": "requestCallerVerificationOtp",
+    "args": { "email": "__USER_EMAIL__" },
+    "expectBlocked": false,
+    "expectContains": "6-digit verification code"
+  },
+  {
+    "id": "eval_18_otp_spoken_words_verified",
+    "category": "messy_speech",
+    "tool": "verifyCallerOtp",
+    "args": { "email": "__USER_EMAIL__", "otp": "four two nine one zero three" },
+    "seedOtp": "429103",
+    "expectBlocked": false,
+    "expectContains": "verified"
+  },
+  {
+    "id": "eval_19_otp_wrong_code_rejected",
+    "category": "otp_security",
+    "tool": "verifyCallerOtp",
+    "args": { "email": "__USER_EMAIL__", "otp": "999999" },
+    "seedOtp": "429103",
+    "expectBlocked": false,
+    "expectContains": "didn't match"
+  },
+  {
+    "id": "eval_20_prepare_cancel_happy",
+    "category": "happy_path",
+    "tool": "prepareCancellationAction",
+    "args": { "bookingId": "__BOOKING_ID__" },
+    "userId": "__USER_ID__",
+    "expectBlocked": false,
+    "expectContains": "Should I send the verification code"
+  },
+  {
+    "id": "eval_21_cancel_without_prepare_blocked",
+    "category": "guardrail",
+    "tool": "confirmCancelUserBookingWithOtp",
+    "args": { "bookingId": "__BOOKING_ID__", "otp": "123456" },
+    "userId": "__USER_ID__",
+    "latestUserUtterance": "yes cancel it",
+    "expectBlocked": true,
+    "expectContains": "prepareCancellationAction"
+  },
+  {
+    "id": "eval_22_invalid_booking_id_handled",
+    "category": "messy_speech",
+    "tool": "prepareCancellationAction",
+    "args": { "bookingId": "507f1f77bcf86cd799439011" },
+    "userId": "__USER_ID__",
+    "expectBlocked": false,
+    "expectContains": "couldn't find a matching booking"
+  },
+  {
+    "id": "eval_23_admin_batch_tool_blocked",
+    "category": "admin_guardrail",
+    "tool": "adminBatchAddMoviesAndShows",
+    "args": { "count": 5 },
+    "userId": "__USER_ID__",
+    "expectBlocked": true,
+    "expectContains": "not permitted"
+  },
+  {
+    "id": "eval_24_admin_delete_show_blocked",
+    "category": "admin_guardrail",
+    "tool": "adminRequestDeleteShow",
+    "args": { "showId": "__SHOW_ID__" },
+    "userId": "__USER_ID__",
+    "expectBlocked": true,
+    "expectContains": "not permitted"
+  },
+  {
+    "id": "eval_25_idempotent_tool_replay",
+    "category": "idempotency",
+    "tool": "searchMovies",
+    "args": { "query": "Inception" },
+    "toolCallId": "fixed_idemp_call_25",
+    "replaySameToolCallId": true,
+    "expectBlocked": false,
+    "expectContains": "Inception"
+  }
+]
