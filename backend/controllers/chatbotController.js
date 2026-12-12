@@ -1,7 +1,18 @@
 import LLMProviderFactory from '../services/ai/LLMProviderFactory.js';
 import AIConfig from '../models/AIConfig.js';
+import VoiceCallLog from '../models/VoiceCallLog.js';
 import { SYSTEM_PROMPT, TOOL_DEFINITIONS, executeToolCall } from '../services/ai/chatbotTools.js';
+import { selectNextVoiceProvider } from '../services/ai/VoiceProviderRouter.js';
+import {
+  issueVoiceToken,
+  verifyVoiceToken,
+  handleVapiWebhook,
+  transcribeAudioWithGroq,
+  runVoiceConversationTurn
+} from '../services/ai/voiceAgentService.js';
 import jwt from 'jsonwebtoken';
+import crypto from 'crypto';
+import { checkAndIncrementGuestAiUsage } from '../middleware/rateLimiter.js';
 
 /**
  * Handle incoming user chat messages
@@ -17,22 +28,36 @@ export const sendMessage = async (req, res) => {
       });
     }
 
-    // Attempt to extract userId and userRole from optional Authorization header
-    let userId = context.userId || null;
+    // Extract userId and userRole strictly from verified JWT token (never trust client-supplied userId/isAdmin)
+    let userId = null;
     let userRole = null;
     const authHeader = req.headers.authorization;
     if (authHeader && authHeader.startsWith("Bearer ")) {
       try {
         const token = authHeader.split(" ")[1];
         const decoded = jwt.verify(token, process.env.JWT_SECRET);
-        userId = decoded.id || decoded.userId || decoded.sub;
-        userRole = decoded.role;
+        userId = decoded.id || decoded.userId || decoded.sub || null;
+        userRole = decoded.role || null;
       } catch (err) {
-        // Token optional for public chat
+        // Token optional for limited guest chat
       }
     }
 
-    const isAdmin = Boolean(context.isAdmin || userRole === 'admin');
+    // Enforce free-tier message quota for unauthenticated guests
+    let guestUsage = null;
+    if (!userId) {
+      guestUsage = await checkAndIncrementGuestAiUsage(req);
+      if (!guestUsage.allowed) {
+        return res.status(401).json({
+          success: false,
+          requiresAuth: true,
+          guestUsage,
+          message: `You've used all ${guestUsage.limit} free guest messages. Please sign in to continue chatting with ShowTime AI!`
+        });
+      }
+    }
+
+    const isAdmin = userRole === 'admin';
 
     const enhancedContext = {
       ...context,
@@ -102,7 +127,8 @@ Execute the tool directly, and after it completes, present a celebratory, detail
 
     res.json({
       success: true,
-      reply: aiResponse
+      reply: aiResponse,
+      ...(guestUsage ? { guestUsage } : {})
     });
   } catch (error) {
     console.error("Chatbot Controller Error:", error);
@@ -342,6 +368,177 @@ export const getLiveProviderModels = async (req, res) => {
     }
 
     res.status(400).json({ success: false, message: `Unsupported provider: ${provider}` });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+/**
+ * Mint a short-lived signed voice token for authenticated callers
+ */
+export const getVoiceToken = async (req, res) => {
+  try {
+    const voiceToken = issueVoiceToken(req.user);
+    res.json({ success: true, voiceToken, expiresInSeconds: 900 });
+  } catch (error) {
+    res.status(400).json({ success: false, message: error.message });
+  }
+};
+
+/**
+ * Start a new voice session using the 3-provider Round-Robin router
+ */
+export const startVoiceSession = async (req, res) => {
+  try {
+    const { capabilities = {}, preferredSlot = null } = req.body || {};
+
+    let user = null;
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith("Bearer ")) {
+      try {
+        const token = authHeader.split(" ")[1];
+        const decoded = jwt.verify(token, process.env.JWT_SECRET || "movieticket_super_secret_jwt_key_2026");
+        if (decoded?.userId) {
+          user = { userId: decoded.userId, email: decoded.email, name: decoded.name };
+        }
+      } catch {
+        // Optional auth for public discovery calls
+      }
+    }
+
+    const selection = await selectNextVoiceProvider(capabilities, preferredSlot);
+    const callId = `st_voice_${crypto.randomUUID()}`;
+    const voiceToken = user ? issueVoiceToken(user) : null;
+
+    res.json({
+      success: true,
+      callId,
+      provider: selection.provider,
+      label: selection.label,
+      transport: selection.transport,
+      slotIndex: selection.slotIndex,
+      totalSlots: selection.totalSlots,
+      availableSlots: selection.availableSlots,
+      voiceToken
+    });
+  } catch (error) {
+    console.error("Start Voice Session Error:", error);
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+/**
+ * Vapi Server Webhook (tool-calls & end-of-call-report)
+ */
+export const voiceWebhook = async (req, res) => {
+  try {
+    const expectedSecret = process.env.VAPI_WEBHOOK_SECRET;
+    if (expectedSecret) {
+      const provided = req.headers["x-vapi-secret"] || req.headers["authorization"]?.replace("Bearer ", "");
+      if (provided !== expectedSecret) {
+        return res.status(401).json({ success: false, message: "Invalid webhook secret." });
+      }
+    }
+
+    const result = await handleVapiWebhook(req.body);
+    return res.status(result.status).json(result.body);
+  } catch (error) {
+    console.error("Voice Webhook Error:", error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+/**
+ * Process a voice turn for Groq Whisper+Llama or Browser+Gemini sessions
+ */
+export const handleVoiceTurn = async (req, res) => {
+  try {
+    const {
+      callId,
+      provider = "browser_gemini",
+      messages = [],
+      transcript = "",
+      audioBase64 = null,
+      mimeType = "audio/webm",
+      voiceToken = null
+    } = req.body || {};
+
+    if (!callId) {
+      return res.status(400).json({ success: false, message: "callId is required." });
+    }
+
+    const verifiedCaller = verifyVoiceToken(voiceToken);
+    let userId = verifiedCaller?.userId || null;
+    if (!userId && req.headers.authorization?.startsWith("Bearer ")) {
+      try {
+        const decoded = jwt.verify(
+          req.headers.authorization.split(" ")[1],
+          process.env.JWT_SECRET || "movieticket_super_secret_jwt_key_2026"
+        );
+        userId = decoded?.userId || null;
+      } catch {
+        // Unauthenticated caller will use OTP verification if needed
+      }
+    }
+
+    let userUtterance = transcript;
+    if (audioBase64 && provider === "groq_whisper") {
+      const buffer = Buffer.from(audioBase64, "base64");
+      userUtterance = await transcribeAudioWithGroq(buffer, mimeType);
+    }
+
+    const turnMessages = [...messages];
+    if (userUtterance && userUtterance.trim()) {
+      turnMessages.push({ role: "user", content: userUtterance.trim() });
+    }
+
+    if (turnMessages.length === 0) {
+      return res.status(400).json({ success: false, message: "No speech or transcript detected." });
+    }
+
+    const reply = await runVoiceConversationTurn({
+      provider,
+      messages: turnMessages,
+      callId,
+      userId
+    });
+
+    res.json({
+      success: true,
+      userTranscript: userUtterance,
+      reply
+    });
+  } catch (error) {
+    console.error("Voice Turn Error:", error);
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+/**
+ * Finalize and log telemetry for Browser/Groq voice calls
+ */
+export const endVoiceSession = async (req, res) => {
+  try {
+    const { callId, provider = "browser_gemini", durationSeconds = 0, transcript = "", messages = [], endedReason = "caller_ended" } = req.body || {};
+    if (!callId) {
+      return res.status(400).json({ success: false, message: "callId is required." });
+    }
+
+    await VoiceCallLog.findOneAndUpdate(
+      { callId },
+      {
+        callId,
+        provider,
+        status: "ended",
+        endedReason,
+        durationSeconds: Math.round(durationSeconds),
+        transcript,
+        messages
+      },
+      { upsert: true }
+    );
+
+    res.json({ success: true });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }

@@ -50,7 +50,7 @@ app.use('/api/stripe', express.raw({ type: 'application/json' }), stripeWebhooks
 
 // Security Middlewares
 app.use(helmet({ crossOriginResourcePolicy: false }));
-app.use(express.json());
+app.use(express.json({ limit: '5mb' }));
 app.use(cors({
   origin: (origin, callback) => {
     // Allow requests with no origin (like mobile apps, curl, postman)

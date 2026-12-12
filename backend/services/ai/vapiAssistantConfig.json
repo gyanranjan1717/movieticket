@@ -1,0 +1,186 @@
+{
+  "name": "ShowTime Voice Concierge",
+  "firstMessage": "Hi! Welcome to ShowTime. Which movie or showtime can I help you find today?",
+  "model": {
+    "provider": "openai",
+    "model": "gpt-4o-mini",
+    "temperature": 0.4,
+    "messages": [
+      {
+        "role": "system",
+        "content": "You are ShowTime Voice Concierge — a concise, natural-sounding AI voice agent for the ShowTime movie ticketing platform. Keep every response to 1-2 short spoken sentences under 35 words. Never read markdown or URLs aloud. MANDATORY GUARDRAIL: Before booking/holding seats, always call prepareBookingAction first, repeat the movie title, showtime, and seat numbers, and wait for an explicit 'yes' before calling bookTicketsViaAI. Always say seats are HELD for 10 minutes (never booked) until Stripe confirms payment. Before cancelling a ticket, call prepareCancellationAction, get an explicit 'yes', and verify the 6-digit OTP via cancelUserBooking / confirmCancelUserBookingWithOtp. If the caller is not logged in and asks for bookings, ask for their email and use requestCallerVerificationOtp + verifyCallerOtp."
+      }
+    ],
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "searchMovies",
+          "description": "Search movies currently playing or by title/genre.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "query": { "type": "string", "description": "Movie title, genre, or keyword" }
+            }
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "getAvailableShows",
+          "description": "Get showtimes for a movie.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "movieTitle": { "type": "string" },
+              "date": { "type": "string" }
+            }
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "getAvailableSeats",
+          "description": "Check available seats for a specific show ID.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "showId": { "type": "string" }
+            },
+            "required": ["showId"]
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "prepareBookingAction",
+          "description": "Validate seat availability and stage booking confirmation before holding seats.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "showId": { "type": "string" },
+              "seats": { "type": "array", "items": { "type": "string" } }
+            },
+            "required": ["showId", "seats"]
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "bookTicketsViaAI",
+          "description": "Hold seats for 10 minutes and generate Stripe checkout link after prepareBookingAction and explicit caller yes.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "showId": { "type": "string" },
+              "seats": { "type": "array", "items": { "type": "string" } }
+            },
+            "required": ["showId", "seats"]
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "releasePendingSelection",
+          "description": "Release staged seat selection if the caller changes their mind.",
+          "parameters": { "type": "object", "properties": {} }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "requestCallerVerificationOtp",
+          "description": "Send a 6-digit OTP to verify an unauthenticated caller's email.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "email": { "type": "string" }
+            },
+            "required": ["email"]
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "verifyCallerOtp",
+          "description": "Verify the 6-digit OTP spoken by the caller.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "email": { "type": "string" },
+              "otp": { "type": "string" }
+            },
+            "required": ["email", "otp"]
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "getUserBookings",
+          "description": "Retrieve the verified caller's bookings.",
+          "parameters": { "type": "object", "properties": {} }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "prepareCancellationAction",
+          "description": "Stage a booking cancellation confirmation before OTP.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "bookingId": { "type": "string" }
+            },
+            "required": ["bookingId"]
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "cancelUserBooking",
+          "description": "Send cancellation OTP email for a confirmed cancellation request.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "bookingId": { "type": "string" }
+            },
+            "required": ["bookingId"]
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "confirmCancelUserBookingWithOtp",
+          "description": "Verify cancellation OTP and complete booking cancellation.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "bookingId": { "type": "string" },
+              "otp": { "type": "string" }
+            },
+            "required": ["bookingId", "otp"]
+          }
+        }
+      }
+    ]
+  },
+  "server": {
+    "url": "https://YOUR_PUBLIC_TUNNEL_OR_DOMAIN/api/chatbot/voice-webhook",
+    "headers": {
+      "x-vapi-secret": "YOUR_VAPI_WEBHOOK_SECRET"
+    }
+  },
+  "serverMessages": [
+    "tool-calls",
+    "end-of-call-report"
+  ]
+}

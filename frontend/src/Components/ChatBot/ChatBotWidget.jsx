@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
+import Vapi from '@vapi-ai/web';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Bot,
@@ -9,6 +10,9 @@ import {
   RefreshCw,
   Mic,
   MicOff,
+  Phone,
+  PhoneOff,
+  Radio,
   Film,
   Calendar,
   Clock,
@@ -328,13 +332,33 @@ const ChatBotWidget = () => {
   const [trailerMovie, setTrailerMovie] = useState(null);
   const [unreadCount, setUnreadCount] = useState(0);
 
+  // Voice AI Agent Call State (3-slot Round-Robin: browser_gemini | groq_whisper | vapi)
+  const [voiceCallActive, setVoiceCallActive] = useState(false);
+  const [voiceStatus, setVoiceStatus] = useState('idle'); // idle | connecting | listening | thinking | speaking
+  const [voiceSession, setVoiceSession] = useState(null); // { callId, provider, label, voiceToken }
+  const [isRecordingAudio, setIsRecordingAudio] = useState(false);
+  const vapiRef = useRef(null);
+  const mediaRecorderRef = useRef(null);
+  const audioChunksRef = useRef([]);
+  const voiceStartTimeRef = useRef(null);
+  const voiceTurnsRef = useRef([]);
+
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
   const recognitionRef = useRef(null);
 
   const location = useLocation();
   const navigate = useNavigate();
-  const { user, isAdmin, selectedCity, favoriteMovies } = useAppContext();
+  const { user, isAdmin, selectedCity, favoriteMovies, setIsAuthModalOpen } = useAppContext();
+  const [guestUsage, setGuestUsage] = useState(null);
+  const [guestLimitReached, setGuestLimitReached] = useState(false);
+
+  useEffect(() => {
+    if (user) {
+      setGuestLimitReached(false);
+      setGuestUsage(null);
+    }
+  }, [user]);
 
   const handleBookingConfirmed = (confirmedBooking) => {
     setMessages(prev => {
@@ -488,6 +512,226 @@ const ChatBotWidget = () => {
     }
   };
 
+  // --- Voice AI Agent Call Handlers (Round-Robin: browser_gemini | groq_whisper | vapi) ---
+
+  const speakVoiceReply = (text) => {
+    if (!text || !window.speechSynthesis) return;
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.rate = 1.04;
+    utterance.onstart = () => setVoiceStatus('speaking');
+    utterance.onend = () => setVoiceStatus('listening');
+    utterance.onerror = () => setVoiceStatus('listening');
+    window.speechSynthesis.speak(utterance);
+  };
+
+  const appendVoiceTurnToChat = (role, content, cards = {}, providerLabel = 'Voice AI') => {
+    const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    setMessages(prev => [
+      ...prev,
+      {
+        role,
+        content,
+        cards,
+        provider: providerLabel,
+        timestamp,
+        isTyping: false
+      }
+    ]);
+  };
+
+  const submitVoiceTurn = async ({ transcript = '', audioBase64 = null, mimeType = 'audio/webm' }, sessionOverride = null) => {
+    const activeSession = sessionOverride || voiceSession;
+    if (!activeSession) return;
+
+    setVoiceStatus('thinking');
+    try {
+      const { data } = await axios.post('/api/chatbot/voice-turn', {
+        callId: activeSession.callId,
+        provider: activeSession.provider,
+        transcript,
+        audioBase64,
+        mimeType,
+        messages: voiceTurnsRef.current.slice(-8),
+        voiceToken: activeSession.voiceToken
+      });
+
+      if (data?.success && data?.reply) {
+        const spokenUserText = data.userTranscript || transcript;
+        if (spokenUserText) {
+          voiceTurnsRef.current.push({ role: 'user', content: spokenUserText });
+          appendVoiceTurnToChat('user', spokenUserText);
+        }
+        voiceTurnsRef.current.push({ role: 'assistant', content: data.reply.text });
+        appendVoiceTurnToChat('assistant', data.reply.text, data.reply.cards || {}, data.reply.provider || activeSession.provider);
+        speakVoiceReply(data.reply.text);
+      } else {
+        setVoiceStatus('listening');
+      }
+    } catch (err) {
+      console.error('Voice turn error:', err);
+      toast.error('Voice turn failed. Try speaking again.');
+      setVoiceStatus('listening');
+    }
+  };
+
+  const startGroqOrBrowserCapture = async (sessionOverride = null) => {
+    const activeSession = sessionOverride || voiceSession;
+    if (!activeSession) return;
+    if (window.speechSynthesis) window.speechSynthesis.cancel(); // Barge-in
+
+    if (activeSession.provider === 'groq_whisper') {
+      if (isRecordingAudio && mediaRecorderRef.current) {
+        mediaRecorderRef.current.stop();
+        setIsRecordingAudio(false);
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const recorder = new MediaRecorder(stream);
+        audioChunksRef.current = [];
+        recorder.ondataavailable = (e) => {
+          if (e.data.size > 0) audioChunksRef.current.push(e.data);
+        };
+        recorder.onstop = async () => {
+          stream.getTracks().forEach(t => t.stop());
+          const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+          const reader = new FileReader();
+          reader.onloadend = () => {
+            const base64 = String(reader.result || '').split(',')[1];
+            if (base64) submitVoiceTurn({ audioBase64: base64, mimeType: blob.type }, activeSession);
+          };
+          reader.readAsDataURL(blob);
+        };
+        mediaRecorderRef.current = recorder;
+        recorder.start();
+        setIsRecordingAudio(true);
+        setVoiceStatus('listening');
+      } catch (err) {
+        toast.error('Microphone permission denied.');
+      }
+      return;
+    }
+
+    // browser_gemini slot
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      toast.error('Web Speech is not supported in this browser.');
+      return;
+    }
+    const rec = new SpeechRecognition();
+    rec.lang = 'en-US';
+    rec.interimResults = false;
+    rec.onstart = () => {
+      setIsRecordingAudio(true);
+      setVoiceStatus('listening');
+    };
+    rec.onend = () => setIsRecordingAudio(false);
+    rec.onresult = (event) => {
+      const spoken = event.results?.[0]?.[0]?.transcript;
+      if (spoken) submitVoiceTurn({ transcript: spoken }, activeSession);
+    };
+    rec.start();
+  };
+
+  const handleEndVoiceCall = async () => {
+    if (window.speechSynthesis) window.speechSynthesis.cancel();
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+    }
+    if (vapiRef.current) {
+      try { vapiRef.current.stop(); } catch { /* ignore */ }
+      vapiRef.current = null;
+    }
+
+    if (voiceSession && voiceSession.provider !== 'vapi') {
+      const durationSeconds = voiceStartTimeRef.current
+        ? Math.round((Date.now() - voiceStartTimeRef.current) / 1000)
+        : 0;
+      axios.post('/api/chatbot/voice-end', {
+        callId: voiceSession.callId,
+        provider: voiceSession.provider,
+        durationSeconds,
+        messages: voiceTurnsRef.current
+      }).catch(() => {});
+    }
+
+    setVoiceCallActive(false);
+    setIsRecordingAudio(false);
+    setVoiceStatus('idle');
+    setVoiceSession(null);
+    voiceTurnsRef.current = [];
+  };
+
+  const handleStartVoiceCall = async () => {
+    if (voiceCallActive) {
+      await handleEndVoiceCall();
+      return;
+    }
+
+    setVoiceStatus('connecting');
+    setVoiceCallActive(true);
+    voiceStartTimeRef.current = Date.now();
+    voiceTurnsRef.current = [];
+
+    const vapiPublicKey = import.meta.env.VITE_VAPI_PUBLIC_KEY;
+    const vapiAssistantId = import.meta.env.VITE_VAPI_ASSISTANT_ID;
+
+    try {
+      const { data } = await axios.post('/api/chatbot/voice-session', {
+        capabilities: {
+          webSpeechSupported: Boolean(window.SpeechRecognition || window.webkitSpeechRecognition),
+          vapiConfigured: Boolean(vapiPublicKey && vapiAssistantId)
+        }
+      });
+
+      if (!data?.success) throw new Error('Could not initialize voice session.');
+
+      const session = {
+        callId: data.callId,
+        provider: data.provider,
+        label: data.label,
+        voiceToken: data.voiceToken
+      };
+      setVoiceSession(session);
+      toast.success(`Voice Agent connected (${data.label})`);
+
+      if (data.provider === 'vapi' && vapiPublicKey && vapiAssistantId) {
+        const vapi = new Vapi(vapiPublicKey);
+        vapiRef.current = vapi;
+
+        vapi.on('call-start', () => setVoiceStatus('listening'));
+        vapi.on('speech-start', () => setVoiceStatus('speaking'));
+        vapi.on('speech-end', () => setVoiceStatus('listening'));
+        vapi.on('call-end', () => handleEndVoiceCall());
+        vapi.on('error', (err) => {
+          console.error('Vapi error:', err);
+          toast.error('Vapi call disconnected.');
+          handleEndVoiceCall();
+        });
+        vapi.on('message', (msg) => {
+          if (msg.type === 'transcript' && msg.transcriptType === 'final') {
+            appendVoiceTurnToChat(msg.role === 'assistant' ? 'assistant' : 'user', msg.transcript, {}, 'vapi');
+          }
+        });
+
+        await vapi.start(vapiAssistantId, {
+          variableValues: session.voiceToken ? { voiceToken: session.voiceToken } : {}
+        });
+      } else {
+        const greeting = 'Hi! Welcome to ShowTime Voice. Tap Speak and tell me which movie or showtime you want.';
+        setVoiceStatus('listening');
+        appendVoiceTurnToChat('assistant', greeting, {}, session.label);
+        speakVoiceReply(greeting);
+      }
+    } catch (err) {
+      console.error('Start voice call failed:', err);
+      toast.error('Failed to start voice call.');
+      setVoiceCallActive(false);
+      setVoiceStatus('idle');
+    }
+  };
+
   const handleSendMessage = async (textToSend = null) => {
     const text = (textToSend || inputMessage).trim();
     if (!text || loading) return;
@@ -531,6 +775,9 @@ const ChatBotWidget = () => {
       });
 
       if (data.success && data.reply) {
+        if (data.guestUsage) {
+          setGuestUsage(data.guestUsage);
+        }
         const reply = data.reply;
         const newMsgIndex = newMessages.length;
         setStreamingMsgIndex(newMsgIndex);
@@ -552,6 +799,12 @@ const ChatBotWidget = () => {
       }
     } catch (error) {
       console.error("Chat error:", error);
+      if (error.response?.status === 401 && error.response?.data?.requiresAuth) {
+        setGuestLimitReached(true);
+        if (error.response.data.guestUsage) {
+          setGuestUsage(error.response.data.guestUsage);
+        }
+      }
       const errMsg = error.response?.data?.message || "Sorry, I had trouble processing your request. Please try again.";
       setMessages(prev => [
         ...prev,
@@ -667,6 +920,19 @@ const ChatBotWidget = () => {
             {/* Controls */}
             <div className="flex items-center gap-1.5 text-gray-400">
               <button
+                onClick={handleStartVoiceCall}
+                title={voiceCallActive ? "End Voice Call" : "Call ShowTime AI (Voice)"}
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer border ${
+                  voiceCallActive
+                    ? 'bg-red-500/20 border-red-500/50 text-red-300 hover:bg-red-500/30 animate-pulse'
+                    : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/25'
+                }`}
+              >
+                {voiceCallActive ? <PhoneOff className="w-3.5 h-3.5" /> : <Phone className="w-3.5 h-3.5" />}
+                <span className="hidden sm:inline">{voiceCallActive ? 'End Call' : 'Voice Call'}</span>
+              </button>
+
+              <button
                 onClick={handleClearChat}
                 title="Clear chat history"
                 className="p-2 hover:bg-gray-800 hover:text-white rounded-xl transition cursor-pointer"
@@ -693,6 +959,34 @@ const ChatBotWidget = () => {
           </div>
 
           {/* Messages Scroll Area */}
+          {voiceCallActive && (
+            <div className="px-4 py-2.5 bg-emerald-950/50 border-b border-emerald-500/30 flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2 text-xs text-emerald-200">
+                <Radio className="w-4 h-4 text-emerald-400 animate-pulse" />
+                <span className="font-semibold capitalize">{voiceStatus}</span>
+                {voiceSession?.label && (
+                  <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-mono">
+                    {voiceSession.label}
+                  </span>
+                )}
+              </div>
+              {voiceSession?.provider !== 'vapi' && (
+                <button
+                  type="button"
+                  onClick={() => startGroqOrBrowserCapture()}
+                  disabled={voiceStatus === 'thinking' || voiceStatus === 'connecting'}
+                  className={`px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                    isRecordingAudio
+                      ? 'bg-red-500 text-white animate-pulse'
+                      : 'bg-emerald-500 hover:bg-emerald-400 text-gray-950'
+                  }`}
+                >
+                  {isRecordingAudio ? 'Stop & Send' : 'Tap to Speak'}
+                </button>
+              )}
+            </div>
+          )}
+
           <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-5 custom-scrollbar">
             {messages.map((msg, index) => {
               const isUser = msg.role === 'user';
@@ -990,11 +1284,33 @@ const ChatBotWidget = () => {
             </div>
           )}
 
+          {/* Guest Usage / Sign-In Banner */}
+          {!user && (guestLimitReached || guestUsage) && (
+            <div className="px-4 py-2 bg-gray-950/90 border-t border-gray-800/80 flex items-center justify-between gap-2 text-xs shrink-0">
+              <span className={guestLimitReached ? "text-amber-300 font-medium" : "text-gray-400"}>
+                {guestLimitReached
+                  ? `Free guest limit reached (${guestUsage?.limit || 5}/${guestUsage?.limit || 5} messages)`
+                  : `${guestUsage.remaining} of ${guestUsage.limit} free guest messages left`}
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsAuthModalOpen(true)}
+                className="px-2.5 py-1 rounded-lg bg-primary hover:bg-primary/90 text-white font-semibold transition cursor-pointer shrink-0"
+              >
+                Sign In
+              </button>
+            </div>
+          )}
+
           {/* Input Box */}
           <div className="p-3 md:p-4 bg-gray-900/90 border-t border-gray-800 shrink-0">
             <form
               onSubmit={(e) => {
                 e.preventDefault();
+                if (guestLimitReached && !user) {
+                  setIsAuthModalOpen(true);
+                  return;
+                }
                 handleSendMessage();
               }}
               className="flex items-center gap-2"
@@ -1003,8 +1319,9 @@ const ChatBotWidget = () => {
               <button
                 type="button"
                 onClick={toggleSpeechRecognition}
+                disabled={guestLimitReached && !user}
                 title={isListening ? "Listening... click to stop" : "Speak your message"}
-                className={`p-2.5 rounded-xl border transition cursor-pointer shrink-0 ${
+                className={`p-2.5 rounded-xl border transition cursor-pointer shrink-0 disabled:opacity-40 ${
                   isListening
                     ? 'bg-red-500/20 border-red-500 text-red-400 animate-pulse'
                     : 'bg-gray-800 border-gray-700 text-gray-400 hover:text-white'
@@ -1018,14 +1335,20 @@ const ChatBotWidget = () => {
                 type="text"
                 value={inputMessage}
                 onChange={(e) => setInputMessage(e.target.value)}
-                placeholder={isListening ? "Listening to your voice..." : "Ask for recommendations, shows, or help..."}
-                disabled={loading}
+                placeholder={
+                  guestLimitReached && !user
+                    ? "Sign in to continue chatting with ShowTime AI..."
+                    : isListening
+                    ? "Listening to your voice..."
+                    : "Ask for recommendations, shows, or help..."
+                }
+                disabled={loading || (guestLimitReached && !user)}
                 className="flex-1 bg-gray-950 border border-gray-800 rounded-2xl px-4 py-2.5 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-primary transition disabled:opacity-60"
               />
 
               <button
                 type="submit"
-                disabled={!inputMessage.trim() || loading}
+                disabled={(!inputMessage.trim() && !(guestLimitReached && !user)) || loading}
                 className="p-2.5 rounded-2xl bg-primary hover:bg-primary/90 text-white shadow-lg shadow-primary/20 disabled:opacity-40 disabled:hover:bg-primary transition cursor-pointer shrink-0"
               >
                 {loading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}

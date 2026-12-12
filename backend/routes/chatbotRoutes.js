@@ -5,17 +5,32 @@ import {
   getAIAdminSettings,
   updateAIAdminSettings,
   testAIConnection,
-  getLiveProviderModels
+  getLiveProviderModels,
+  getVoiceToken,
+  startVoiceSession,
+  voiceWebhook,
+  handleVoiceTurn,
+  endVoiceSession
 } from '../controllers/chatbotController.js';
-import { protectAdmin } from '../middleware/auth.js';
+import { protectAdmin, protectUser } from '../middleware/auth.js';
+import { chatbotRateLimiter } from '../middleware/rateLimiter.js';
 
 const chatbotRouter = express.Router();
 
 /**
  * Public Chat Endpoints
  */
-chatbotRouter.post('/message', sendMessage);
+chatbotRouter.post('/message', chatbotRateLimiter, sendMessage);
 chatbotRouter.get('/config', getChatbotConfig);
+
+/**
+ * Voice AI Agent Endpoints (Vapi + Groq + Browser Round-Robin)
+ */
+chatbotRouter.post('/voice-token', protectUser, getVoiceToken);
+chatbotRouter.post('/voice-session', startVoiceSession);
+chatbotRouter.post('/voice-webhook', voiceWebhook);
+chatbotRouter.post('/voice-turn', handleVoiceTurn);
+chatbotRouter.post('/voice-end', endVoiceSession);
 
 /**
  * Admin AI Management Endpoints
