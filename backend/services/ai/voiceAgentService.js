@@ -466,6 +466,60 @@ const handleVerifyCallerOtp = async (args, context) => {
 
 // --- Core Voice Tool Execution (Guardrails + Idempotency + Admin Block) ---
 
+const normalizeToolResultForVoice = (toolName, toolResult) => {
+  if (!toolResult || typeof toolResult !== "object") {
+    return { text: "Done.", cards: {} };
+  }
+
+  const cards = { ...(toolResult.cards || {}) };
+  if (toolName === "searchMovies" || toolName === "getUpcomingMovies") {
+    if (!cards.movies && Array.isArray(toolResult.movies)) {
+      cards.movies = toolResult.movies;
+    }
+  } else if (toolName === "getAvailableShows") {
+    if (!cards.shows && Array.isArray(toolResult.shows)) {
+      cards.shows = toolResult.shows;
+    }
+  }
+
+  if (toolResult.text) {
+    return { ...toolResult, cards };
+  }
+
+  let text = toolResult.message;
+  if (!text) {
+    if (toolName === "searchMovies") {
+      const titles = (toolResult.movies || []).map((m) => m.title).filter(Boolean);
+      text = titles.length > 0
+        ? `Found ${titles.length} movies: ${titles.join(", ")}.`
+        : "No matching movies found.";
+    } else if (toolName === "getAvailableShows") {
+      const shows = toolResult.shows || [];
+      text = shows.length > 0
+        ? `Found ${shows.length} showtimes for ${toolResult.movieTitle || "that movie"}.`
+        : `No active showtimes found for ${toolResult.movieTitle || "that movie"}.`;
+    } else if (toolName === "getAvailableSeats") {
+      text = toolResult.found
+        ? `${toolResult.movieTitle || "This show"} has ${toolResult.totalAvailable} available seats, including ${(toolResult.recommendedSeats || []).join(", ")}.`
+        : "Could not find seat availability for that show.";
+    } else if (toolName === "getTheaters") {
+      const names = (toolResult.theaters || []).map((t) => t.name).filter(Boolean).slice(0, 3);
+      text = names.length > 0
+        ? `Found ${toolResult.theaters.length} theaters in ${toolResult.city}: ${names.join(", ")}.`
+        : "No theaters found.";
+    } else if (toolName === "getUserBookings") {
+      const bookings = toolResult.bookings || [];
+      text = bookings.length > 0
+        ? `You have ${bookings.length} bookings, including ${bookings[0].movieTitle}.`
+        : "You have no active bookings.";
+    } else {
+      text = "Done.";
+    }
+  }
+
+  return { ...toolResult, text, cards };
+};
+
 export const executeVoiceToolCall = async ({
   toolName,
   args = {},
@@ -601,16 +655,19 @@ export const executeVoiceToolCall = async ({
       }
       toolResult = await execFn(toolName, args, context);
     } else if (toolName === "searchMovies" || toolName === "getAvailableShows") {
-      toolResult = await execFn(toolName, args, context);
+      toolResult = normalizeToolResultForVoice(toolName, await execFn(toolName, args, context));
       // Fuzzy movie title fallback if no direct matches found
       const queryStr = args?.query || args?.movieTitle;
       if (queryStr && (!toolResult?.cards?.movies?.length && !toolResult?.cards?.shows?.length)) {
         const fuzzy = await findBestFuzzyMovieMatch(queryStr);
         if (fuzzy) {
-          toolResult = await execFn(
+          toolResult = normalizeToolResultForVoice(
             toolName,
-            toolName === "searchMovies" ? { query: fuzzy.title } : { ...args, movieTitle: fuzzy.title },
-            context
+            await execFn(
+              toolName,
+              toolName === "searchMovies" ? { query: fuzzy.title } : { ...args, movieTitle: fuzzy.title },
+              context
+            )
           );
           if (toolResult?.text) {
             toolResult.text = `Assuming you meant ${fuzzy.title}: ${toolResult.text}`;
@@ -622,6 +679,7 @@ export const executeVoiceToolCall = async ({
     }
   }
 
+  toolResult = normalizeToolResultForVoice(toolName, toolResult);
   const spokenText = formatForVoice(toolResult?.text || "Done.");
   const responseObj = {
     result: spokenText,

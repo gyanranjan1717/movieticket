@@ -14,6 +14,7 @@ import {
 } from "../controllers/authController.js";
 import { protectUser } from "../middleware/auth.js";
 import { validate } from "../middleware/validate.js";
+import { loginRateLimiter, otpRateLimiter } from "../middleware/rateLimiter.js";
 import {
   sendOtpSchema,
   verifyOtpSchema,
@@ -25,13 +26,13 @@ import {
 const authRouter = express.Router();
 
 // Signup with OTP verification endpoints
-authRouter.post("/send-signup-otp", sendSignupOtp);
-authRouter.post("/verify-signup-otp", verifySignupOtp);
+authRouter.post("/send-signup-otp", otpRateLimiter, sendSignupOtp);
+authRouter.post("/verify-signup-otp", otpRateLimiter, verifySignupOtp);
 
 // Direct Password & Admin Login Endpoints
-authRouter.post("/register-password", registerWithPassword);
-authRouter.post("/login-password", loginWithPassword);
-authRouter.post("/admin-login", loginAdminDirect);
+authRouter.post("/register-password", loginRateLimiter, registerWithPassword);
+authRouter.post("/login-password", loginRateLimiter, loginWithPassword);
+authRouter.post("/admin-login", loginRateLimiter, loginAdminDirect);
 
 /**
  * @openapi
@@ -57,7 +58,7 @@ authRouter.post("/admin-login", loginAdminDirect);
  *       400:
  *         description: Invalid email address
  */
-authRouter.post("/send-otp", validate(sendOtpSchema), sendOtp);
+authRouter.post("/send-otp", otpRateLimiter, validate(sendOtpSchema), sendOtp);
 
 /**
  * @openapi
@@ -90,7 +91,7 @@ authRouter.post("/send-otp", validate(sendOtpSchema), sendOtp);
  *       400:
  *         description: Invalid or expired OTP code
  */
-authRouter.post("/verify-otp", validate(verifyOtpSchema), verifyOtp);
+authRouter.post("/verify-otp", otpRateLimiter, validate(verifyOtpSchema), verifyOtp);
 
 /**
  * @openapi
@@ -120,7 +121,7 @@ authRouter.post("/verify-otp", validate(verifyOtpSchema), verifyOtp);
  *       403:
  *         description: Invalid Admin Secret Key
  */
-authRouter.post("/send-admin-otp", validate(sendAdminOtpSchema), sendAdminOtp);
+authRouter.post("/send-admin-otp", otpRateLimiter, validate(sendAdminOtpSchema), sendAdminOtp);
 
 /**
  * @openapi
@@ -151,7 +152,7 @@ authRouter.post("/send-admin-otp", validate(sendAdminOtpSchema), sendAdminOtp);
  *       403:
  *         description: Invalid Admin Secret Key
  */
-authRouter.post("/verify-admin-otp", validate(verifyAdminOtpSchema), verifyAdminOtp);
+authRouter.post("/verify-admin-otp", otpRateLimiter, validate(verifyAdminOtpSchema), verifyAdminOtp);
 
 /**
  * @openapi
@@ -174,7 +175,7 @@ authRouter.post("/verify-admin-otp", validate(verifyAdminOtpSchema), verifyAdmin
  *       200:
  *         description: Successful Google authentication
  */
-authRouter.post("/google", validate(googleAuthSchema), googleAuth);
+authRouter.post("/google", loginRateLimiter, validate(googleAuthSchema), googleAuth);
 
 /**
  * @openapi

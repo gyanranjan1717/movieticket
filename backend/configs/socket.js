@@ -5,12 +5,30 @@ dotenv.config();
 let io = null;
 
 export const initSocket = (httpServer) => {
-  const clientUrl = process.env.CLIENT_URL || "*";
+  const clientUrl = process.env.CLIENT_URL || "http://localhost:5173";
+  const allowedOrigins = [
+    clientUrl,
+    "http://localhost:5173",
+    "http://localhost:3000",
+    "https://itsshowtimecom.vercel.app",
+  ];
 
   io = new Server(httpServer, {
     cors: {
-      origin: [clientUrl, "http://localhost:5173", "http://localhost:3000", "*"],
+      origin: (origin, callback) => {
+        if (!origin) return callback(null, true);
+        const isAllowed =
+          allowedOrigins.includes(origin) ||
+          /^https:\/\/[a-zA-Z0-9-]+\.vercel\.app$/.test(origin) ||
+          /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+        if (isAllowed) {
+          callback(null, true);
+        } else {
+          callback(new Error("Not allowed by Socket.io CORS"));
+        }
+      },
       methods: ["GET", "POST"],
+      credentials: true,
     },
   });
 
