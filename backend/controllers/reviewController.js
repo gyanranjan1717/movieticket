@@ -1,5 +1,7 @@
 import Review from "../models/reviewModel.js";
 import Movie from "../models/movieModel.js";
+import Booking from "../models/bookingModel.js";
+import Show from "../models/showModel.js";
 import { safeRedisDel } from "../configs/redis.js";
 
 // Helper function to recalculate and update movie rating using MongoDB aggregation
@@ -41,6 +43,23 @@ export const addReview = async (req, res) => {
     const { userId, name } = req.user;
 
     const movieStr = movieId.toString();
+
+    // Only allow reviews from users who have a paid booking for this movie
+    const showIds = await Show.find({ movie: movieStr }).distinct("_id");
+    const hasPaidBooking =
+      showIds.length > 0 &&
+      (await Booking.exists({
+        user: userId,
+        show: { $in: showIds },
+        isPaid: true,
+      }));
+
+    if (!hasPaidBooking) {
+      return res.status(403).json({
+        success: false,
+        message: "Only users with a paid booking for this movie can submit a review.",
+      });
+    }
 
     // Check if user already reviewed this movie
     let review = await Review.findOne({ movie: movieStr, user: userId });

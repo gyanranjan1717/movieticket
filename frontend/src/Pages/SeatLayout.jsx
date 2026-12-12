@@ -35,12 +35,22 @@ const SeatLayout = () => {
 
   const { axios, user, token, setIsAuthModalOpen } = useAppContext();
   const socketRef = useRef(null);
+  const selectedShowIdRef = useRef(null);
+  const hasConnectedOnceRef = useRef(false);
 
   // Initialize Socket.io connection for real-time seat sync
   useEffect(() => {
     const socketUrl = import.meta.env.VITE_BASE_URL || "http://localhost:3001";
     const socket = io(socketUrl);
     socketRef.current = socket;
+
+    socket.on("connect", () => {
+      if (hasConnectedOnceRef.current && selectedShowIdRef.current) {
+        socket.emit("join:show", { showId: selectedShowIdRef.current });
+        getOccupiedSeats(selectedShowIdRef.current);
+      }
+      hasConnectedOnceRef.current = true;
+    });
 
     socket.on("seat:selecting", ({ seat }) => {
       setLiveSelectingSeats((prev) => [...new Set([...prev, seat])]);
@@ -57,6 +67,7 @@ const SeatLayout = () => {
 
   // Join Socket.io room when showtime changes
   useEffect(() => {
+    selectedShowIdRef.current = selectedTime?.showId || null;
     if (selectedTime?.showId && socketRef.current) {
       socketRef.current.emit("join:show", { showId: selectedTime.showId });
       return () => {
@@ -79,10 +90,11 @@ const SeatLayout = () => {
     }
   };
 
-  const getOccupiedSeats = async () => {
-    if (!selectedTime?.showId) return;
+  const getOccupiedSeats = async (showIdOverride) => {
+    const targetShowId = showIdOverride || selectedTime?.showId;
+    if (!targetShowId) return;
     try {
-      const { data } = await axios.get(`/api/booking/seats/${selectedTime.showId}`);
+      const { data } = await axios.get(`/api/booking/seats/${targetShowId}`);
       if (data.success) {
         setOccupiedSeats(data.occupiedSeats || []);
       } else {

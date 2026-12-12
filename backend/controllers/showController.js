@@ -7,8 +7,8 @@ import { inngest } from '../inngest/index.js';
 import { safeRedisGet, safeRedisSet, safeRedisDel } from "../configs/redis.js";
 import { sendNewShowNotificationDirect } from "../services/emailService.js";
 
-const httpsAgent = new https.Agent({ keepAlive: true, rejectUnauthorized: false });
-const TMDB_API_KEY = process.env.TMDB_API_KEY || "b7137153ea0b11c6c469fb17a7e38dea";
+const httpsAgent = new https.Agent({ keepAlive: true });
+const TMDB_API_KEY = process.env.TMDB_API_KEY || "";
 
 // Format movie data consistently for admin UI
 const formatMovieItem = (item) => {

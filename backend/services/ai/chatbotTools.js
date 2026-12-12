@@ -16,7 +16,7 @@ import {
 } from '../emailService.js';
 
 const TMDB_BASE_URL = "https://api.themoviedb.org/3";
-const TMDB_API_KEY = process.env.TMDB_API_KEY || "b7137153ea0b11c6c469fb17a7e38dea";
+const TMDB_API_KEY = process.env.TMDB_API_KEY || "";
 
 /**
  * Normalizes conversational date strings (e.g. "14th September", "September 14", "14-09-2026", "2026-09-14", "tomorrow")

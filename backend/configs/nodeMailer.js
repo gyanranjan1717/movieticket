@@ -24,9 +24,6 @@ const getTransporter = () => {
       connectionTimeout: 8000,
       greetingTimeout: 8000,
       socketTimeout: 10000,
-      tls: {
-        rejectUnauthorized: false
-      }
     });
     return cachedTransporter;
   }

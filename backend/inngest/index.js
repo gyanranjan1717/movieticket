@@ -1,5 +1,4 @@
 import { Inngest } from "inngest";
-import User from "../models/User.js";
 import Booking from "../models/bookingModel.js";
 import Show from "../models/showModel.js";
 import Movie from "../models/movieModel.js";
@@ -25,50 +24,6 @@ export const inngest = new Inngest({
   eventKey: process.env.INNGEST_EVENT_KEY, // safer
 });
 
-
-// inngest function to save user data 
-const syncUserCreation = inngest.createFunction(
-    {id:'sync-user-from-clerk'},
-    {event:'clerk/user.created'},
-    async ({event})=>{
-        const {id,first_name,last_name,email_addresses,image_url} = event.data
-        const userData = {
-            _id:id,
-            email:email_addresses[0].email_address,
-            name:first_name+' ' + last_name,
-            image:image_url
-        }
-        await User.create(userData)
-    }
-)
-
-//delte
-const syncUserDeletion = inngest.createFunction(
-    {id:'sync-user-with-clerk'},
-    {event:'clerk/user.deleted'},
-    async ({event})=>{
-        const {id} = event.data
-        
-        await User.findByIdAndDelete(id);
-    }
-)
-
-
-//update
-const syncUserUpdation = inngest.createFunction(
-    {id:'update-user-from-clerk'},
-    {event:'clerk/user.updated'},
-    async ({event})=>{
-        const {id,first_name,last_name,email_addresses,image_url} = event.data
-        const userData = {
-            _id:id,
-            email:email_addresses[0].email_address,
-            name:first_name+' ' + last_name,
-            image:image_url
-        }
-        await User.findByIdAndUpdate(id,userData);
-    }
-)
 
 // inngest function to cancel booking and release seats of show after 10 minutes of booking created if payment is not made 
 
@@ -185,12 +140,17 @@ const send1HourShowReminders = inngest.createFunction(
         for (const show of shows) {
           if (!show.movie) continue;
 
-          // Find paid bookings for this show
-          const bookings = await Booking.find({ show: show._id, isPaid: true }).populate("user");
+          // Find paid bookings for this show that haven't received a reminder yet
+          const bookings = await Booking.find({
+            show: show._id,
+            isPaid: true,
+            reminderSent: { $ne: true },
+          }).populate("user");
 
           for (const b of bookings) {
             if (!b.user || !b.user.email) continue;
             tasks.push({
+              bookingId: b._id.toString(),
               userEmail: b.user.email,
               userName: b.user.name || "Movie Lover",
               movieTitle: show.movie.title,
@@ -208,8 +168,8 @@ const send1HourShowReminders = inngest.createFunction(
       return { sent: 0, message: "No 1-hour reminders to send right now" };
     }
 
-    const results = await step.run("send-1hour-reminders-emails", async () => {
-      return await Promise.allSettled(
+    const sentBookingIds = await step.run("send-1hour-reminders-emails", async () => {
+      const settled = await Promise.allSettled(
         reminderTasks.map((task) => {
           const formattedTime = new Date(task.showTime).toLocaleTimeString("en-US", {
             timeZone: "Asia/Kolkata",
@@ -239,9 +199,22 @@ const send1HourShowReminders = inngest.createFunction(
           );
         })
       );
+
+      const succeededIds = settled
+        .map((r, idx) => (r.status === "fulfilled" ? reminderTasks[idx].bookingId : null))
+        .filter(Boolean);
+
+      if (succeededIds.length > 0) {
+        await Booking.updateMany(
+          { _id: { $in: succeededIds } },
+          { $set: { reminderSent: true } }
+        );
+      }
+
+      return succeededIds;
     });
 
-    const sent = results.filter((r) => r.status === "fulfilled").length;
+    const sent = sentBookingIds.length;
     return { sent, message: `Sent ${sent} 1-hour reminders` };
   }
 );
@@ -263,9 +236,6 @@ const sendNewShowNotification = inngest.createFunction(
 
 // Export all Inngest functions
 export const functions = [
-  syncUserCreation,
-  syncUserDeletion,
-  syncUserUpdation,
   releaseSeatsAndDeleteBooking,
   sendBookingConfirmationEmail,
   send1HourShowReminders,

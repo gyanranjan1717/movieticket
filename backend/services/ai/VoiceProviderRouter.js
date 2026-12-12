@@ -1,4 +1,4 @@
-import redis, { safeRedisGet, safeRedisSet } from "../../configs/redis.js";
+import redis, { safeRedisGet, safeRedisSet, safeRedisDel } from "../../configs/redis.js";
 
 const RR_COUNTER_KEY = "voice:rr:counter";
 const COOLDOWN_PREFIX = "voice:cooldown:";
@@ -123,7 +123,11 @@ export const selectNextVoiceProvider = async (clientCapabilities = {}, preferred
   };
 };
 
-export const resetRoundRobinForTests = () => {
+export const resetRoundRobinForTests = async () => {
   inMemoryCounter = 0;
   inMemoryCooldowns.clear();
+  await safeRedisDel(RR_COUNTER_KEY);
+  for (const slot of VOICE_SLOTS) {
+    await safeRedisDel(`${COOLDOWN_PREFIX}${slot.id}`);
+  }
 };
