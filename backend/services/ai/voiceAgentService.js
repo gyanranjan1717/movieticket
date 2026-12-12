@@ -495,9 +495,10 @@ const normalizeToolResultForVoice = (toolName, toolResult) => {
         : "No matching movies found.";
     } else if (toolName === "getAvailableShows") {
       const shows = toolResult.shows || [];
+      const title = toolResult.movieTitle || shows[0]?.movieTitle || "that movie";
       text = shows.length > 0
-        ? `Found ${shows.length} showtimes for ${toolResult.movieTitle || "that movie"}.`
-        : `No active showtimes found for ${toolResult.movieTitle || "that movie"}.`;
+        ? `Found ${shows.length} showtimes for ${title}.`
+        : `No active showtimes found for ${title}.`;
     } else if (toolName === "getAvailableSeats") {
       text = toolResult.found
         ? `${toolResult.movieTitle || "This show"} has ${toolResult.totalAvailable} available seats, including ${(toolResult.recommendedSeats || []).join(", ")}.`
