@@ -656,9 +656,24 @@ export const executeVoiceToolCall = async ({
       toolResult = await execFn(toolName, args, context);
     } else if (toolName === "searchMovies" || toolName === "getAvailableShows") {
       toolResult = normalizeToolResultForVoice(toolName, await execFn(toolName, args, context));
-      // Fuzzy movie title fallback if no direct matches found
+      // Fuzzy movie title fallback if no direct matches found (including when searchMovies falls back to generic active shows)
       const queryStr = args?.query || args?.movieTitle;
-      if (queryStr && (!toolResult?.cards?.movies?.length && !toolResult?.cards?.shows?.length)) {
+      const qLower = queryStr ? queryStr.trim().toLowerCase() : "";
+      const hasDirectSearchMatch =
+        toolName === "searchMovies" &&
+        qLower &&
+        (toolResult?.cards?.movies || []).some(
+          (m) =>
+            (m.title && m.title.toLowerCase().includes(qLower)) ||
+            (m.overview && m.overview.toLowerCase().includes(qLower))
+        );
+      const needsFuzzyFallback =
+        queryStr &&
+        (toolName === "searchMovies"
+          ? !hasDirectSearchMatch
+          : !toolResult?.cards?.shows?.length);
+
+      if (needsFuzzyFallback) {
         const fuzzy = await findBestFuzzyMovieMatch(queryStr);
         if (fuzzy) {
           toolResult = normalizeToolResultForVoice(
