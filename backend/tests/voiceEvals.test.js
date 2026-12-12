@@ -48,29 +48,28 @@ describe("Voice AI Agent — Guardrails, OTP, Round-Robin & 25-Scenario Eval Sui
       role: "user"
     });
 
+    const ts = Date.now();
     inceptionMovie = await Movie.create({
-      _id: `voice_mov_inc_${Date.now()}`,
+      watchmodeId: ts,
       title: "Inception",
       overview: "A thief enters dreams.",
-      poster_path: "/inception.jpg",
-      backdrop_path: "/inception_bg.jpg",
-      release_date: "2010-07-16",
-      tagline: "Your mind is the scene of the crime.",
-      genres: [{ id: 28, name: "Action" }, { id: 878, name: "Sci-Fi" }],
+      poster: "/inception.jpg",
+      backdrop: "/inception_bg.jpg",
+      releaseDate: "2010-07-16",
+      genres: ["Action", "Sci-Fi"],
       casts: [],
       vote_average: 8.8,
       runtime: 148
     });
 
     interstellarMovie = await Movie.create({
-      _id: `voice_mov_int_${Date.now()}`,
+      watchmodeId: ts + 1,
       title: "Interstellar",
       overview: "Explorers travel through a wormhole.",
-      poster_path: "/interstellar.jpg",
-      backdrop_path: "/interstellar_bg.jpg",
-      release_date: "2014-11-07",
-      tagline: "Mankind was born on Earth.",
-      genres: [{ id: 878, name: "Sci-Fi" }],
+      poster: "/interstellar.jpg",
+      backdrop: "/interstellar_bg.jpg",
+      releaseDate: "2014-11-07",
+      genres: ["Sci-Fi"],
       casts: [],
       vote_average: 8.7,
       runtime: 169
@@ -226,13 +225,23 @@ describe("Voice AI Agent — Guardrails, OTP, Round-Robin & 25-Scenario Eval Sui
         });
       }
 
+      const isMockStripe = !process.env.STRIPE_SECRET_KEY || process.env.STRIPE_SECRET_KEY.includes("mock");
+      const mockExecForCi =
+        tc.tool === "bookTicketsViaAI" && isMockStripe
+          ? async () => ({
+              text: "Seats held",
+              cards: { booking: { stripeUrl: "https://checkout.stripe.com/ci_mock" } }
+            })
+          : undefined;
+
       const res = await executeVoiceToolCall({
         toolName: tc.tool,
         args: tc.args || {},
         toolCallId: tc.toolCallId || `tc_${tc.id}`,
         callId,
         userId: tc.userId || null,
-        latestUserUtterance: tc.latestUserUtterance || ""
+        latestUserUtterance: tc.latestUserUtterance || "",
+        ...(mockExecForCi ? { execFn: mockExecForCi } : {})
       });
 
       latencies.push(res.latencyMs || 0);

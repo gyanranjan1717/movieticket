@@ -473,7 +473,8 @@ export const executeVoiceToolCall = async ({
   callId = "default_voice_call",
   userId = null,
   latestUserUtterance = "",
-  messages = []
+  messages = [],
+  execFn = executeToolCall
 }) => {
   const startedAt = Date.now();
 
@@ -548,12 +549,12 @@ export const executeVoiceToolCall = async ({
       }
 
       // Execute ONLY the exact stored pending payload
-      toolResult = await executeToolCall("bookTicketsViaAI", {
+      toolResult = await execFn("bookTicketsViaAI", {
         showId: pending.showId,
         seats: pending.seats
       }, context);
 
-      if (toolResult?.cards?.checkoutUrl) {
+      if (toolResult?.cards?.booking?.stripeUrl || toolResult?.cards?.checkoutUrl) {
         await cacheDel(PENDING_PREFIX, memPending, callId);
         toolResult.text = `Your seats ${pending.seats.join(", ")} for ${pending.movieTitle} are held for 10 minutes. Please complete payment using the Stripe checkout link on your screen.`;
       }
@@ -582,7 +583,7 @@ export const executeVoiceToolCall = async ({
       }
 
       const normalizedOtp = normalizeSpokenOtp(args?.otp);
-      toolResult = await executeToolCall("confirmCancelUserBookingWithOtp", {
+      toolResult = await execFn("confirmCancelUserBookingWithOtp", {
         bookingId: pending.bookingId,
         otp: normalizedOtp
       }, context);
@@ -598,15 +599,15 @@ export const executeVoiceToolCall = async ({
           latencyMs: Date.now() - startedAt
         };
       }
-      toolResult = await executeToolCall(toolName, args, context);
+      toolResult = await execFn(toolName, args, context);
     } else if (toolName === "searchMovies" || toolName === "getAvailableShows") {
-      toolResult = await executeToolCall(toolName, args, context);
+      toolResult = await execFn(toolName, args, context);
       // Fuzzy movie title fallback if no direct matches found
       const queryStr = args?.query || args?.movieTitle;
       if (queryStr && (!toolResult?.cards?.movies?.length && !toolResult?.cards?.shows?.length)) {
         const fuzzy = await findBestFuzzyMovieMatch(queryStr);
         if (fuzzy) {
-          toolResult = await executeToolCall(
+          toolResult = await execFn(
             toolName,
             toolName === "searchMovies" ? { query: fuzzy.title } : { ...args, movieTitle: fuzzy.title },
             context
@@ -617,7 +618,7 @@ export const executeVoiceToolCall = async ({
         }
       }
     } else {
-      toolResult = await executeToolCall(toolName, args, context);
+      toolResult = await execFn(toolName, args, context);
     }
   }
 
