@@ -901,35 +901,34 @@ const ChatBotWidget = () => {
                 <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 bg-emerald-500 rounded-full border-2 border-gray-950" />
               </div>
 
-              <div>
+              <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <h3 className="font-extrabold text-white text-base tracking-tight">
+                  <h3 className="font-extrabold text-white text-base tracking-tight whitespace-nowrap">
                     ShowTime AI Concierge
                   </h3>
                 </div>
-                <div className="flex items-center gap-2 text-[11px] text-gray-400">
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-primary/10 border border-primary/20 text-primary font-mono font-semibold">
+                <div className="flex items-center gap-2 text-[11px] text-gray-400 whitespace-nowrap">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-primary/10 border border-primary/20 text-primary font-mono font-semibold whitespace-nowrap">
                     <Sparkles className="w-3 h-3" />
                     ShowTime AI
                   </span>
-                  <span>• {selectedCity?.name || 'Online'}</span>
+                  <span className="truncate">• {selectedCity?.name || 'Online'}</span>
                 </div>
               </div>
             </div>
 
             {/* Controls */}
-            <div className="flex items-center gap-1.5 text-gray-400">
+            <div className="flex items-center gap-1.5 text-gray-400 shrink-0">
               <button
                 onClick={handleStartVoiceCall}
                 title={voiceCallActive ? "End Voice Call" : "Call ShowTime AI (Voice)"}
-                className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer border ${
+                className={`p-2 rounded-xl transition cursor-pointer ${
                   voiceCallActive
-                    ? 'bg-red-500/20 border-red-500/50 text-red-300 hover:bg-red-500/30 animate-pulse'
-                    : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/25'
+                    ? 'bg-red-500/20 text-red-400 hover:bg-red-500/30 animate-pulse'
+                    : 'hover:bg-emerald-500/15 text-emerald-400 hover:text-emerald-300'
                 }`}
               >
-                {voiceCallActive ? <PhoneOff className="w-3.5 h-3.5" /> : <Phone className="w-3.5 h-3.5" />}
-                <span className="hidden sm:inline">{voiceCallActive ? 'End Call' : 'Voice Call'}</span>
+                {voiceCallActive ? <PhoneOff className="w-4 h-4" /> : <Phone className="w-4 h-4" />}
               </button>
 
               <button
