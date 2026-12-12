@@ -38,7 +38,7 @@ describe("Voice AI Agent — Guardrails, OTP, Round-Robin & 25-Scenario Eval Sui
 
   beforeAll(async () => {
     resetVoiceStateForTests();
-    resetRoundRobinForTests();
+    await resetRoundRobinForTests();
 
     const userId = `voice_eval_user_${Date.now()}`;
     testUser = await User.create({
@@ -108,7 +108,7 @@ describe("Voice AI Agent — Guardrails, OTP, Round-Robin & 25-Scenario Eval Sui
   });
 
   it("Round-Robin VoiceProviderRouter rotates across configured slots 1 -> 2 -> 3 -> 1", async () => {
-    resetRoundRobinForTests();
+    await resetRoundRobinForTests();
     const caps = { webSpeechSupported: true, vapiConfigured: true };
     const prevGroq = process.env.GROQ_API_KEY;
     process.env.GROQ_API_KEY = "gsk_test_dummy";
