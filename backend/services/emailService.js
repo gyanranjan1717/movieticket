@@ -294,6 +294,58 @@ export const sendSignupOtpEmail = async (userEmail, userName, otp) => {
 };
 
 /**
+ * Send Password Reset Verification OTP
+ */
+export const sendPasswordResetOtpEmail = async (userEmail, userName, otp) => {
+  try {
+    console.log(`\n========================================`);
+    console.log(`🔑 [PASSWORD RESET] Verification OTP`);
+    console.log(`Recipient: ${userEmail} (${userName})`);
+    console.log(`6-Digit Reset OTP: >>> ${otp} <<< (Expires in 5 minutes)`);
+    console.log(`========================================\n`);
+
+    const htmlBody = `
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #0b0f19; color: #ffffff; padding: 30px 20px; border-radius: 16px; max-width: 600px; margin: 0 auto; border: 1px solid #1f2937;">
+        <div style="text-align: center; padding-bottom: 20px; border-bottom: 1px solid #1f2937;">
+          <h1 style="color: #f43f5e; margin: 0; font-size: 28px; font-weight: 800; letter-spacing: -0.5px;">ShowTime Cinema</h1>
+          <p style="color: #9ca3af; font-size: 13px; margin-top: 6px;">Password Reset Request</p>
+        </div>
+
+        <div style="margin-top: 20px;">
+          <p style="font-size: 15px; color: #e5e7eb; margin: 0;">Hi <strong>${userName || "Movie Fan"}</strong>,</p>
+          <p style="font-size: 14px; color: #9ca3af; margin: 8px 0 0 0; line-height: 1.5;">
+            We received a request to reset your ShowTime account password. Enter the 6-digit verification code below to set a new password.
+          </p>
+        </div>
+
+        <!-- OTP Highlight Box -->
+        <div style="margin-top: 25px; background: linear-gradient(135deg, #18181b, #09090b); border: 2px dashed #f43f5e; border-radius: 14px; padding: 24px 16px; text-align: center;">
+          <p style="margin: 0; color: #9ca3af; font-size: 12px; text-transform: uppercase; font-weight: 700; letter-spacing: 1px;">Password Reset Code</p>
+          <p style="margin: 10px 0; color: #fbbf24; font-family: monospace; font-size: 38px; font-weight: 900; letter-spacing: 8px;">${otp}</p>
+          <p style="margin: 0; color: #ef4444; font-size: 12px; font-weight: 600;">⏰ Code expires in 5 minutes. Never share this code with anyone.</p>
+        </div>
+
+        <div style="margin-top: 20px; background-color: #111827; border-radius: 10px; padding: 14px; border: 1px solid #1f2937;">
+          <p style="margin: 0; font-size: 13px; color: #9ca3af; line-height: 1.5;">
+            💡 <em>If you did not request a password reset, you can safely ignore this email. Your current password will remain unchanged.</em>
+          </p>
+        </div>
+
+        <div style="margin-top: 25px; text-align: center; border-top: 1px solid #1f2937; padding-top: 16px;">
+          <p style="color: #6b7280; font-size: 12px; margin: 0;">ShowTime Movie Booking Platform • support@showtime.com</p>
+        </div>
+      </div>
+    `;
+
+    await sendEmail(userEmail, `ShowTime password reset code: ${otp}`, htmlBody);
+    return true;
+  } catch (err) {
+    console.error(`[EmailService] Failed to send password reset OTP email to ${userEmail}:`, err.message);
+    return false;
+  }
+};
+
+/**
  * Send Welcome Email to newly verified user
  */
 export const sendWelcomeEmail = async (userEmail, userName) => {

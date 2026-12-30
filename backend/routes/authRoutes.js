@@ -10,6 +10,8 @@ import {
   verifyAdminOtp,
   registerWithPassword,
   loginWithPassword,
+  forgotPassword,
+  resetPassword,
   loginAdminDirect
 } from "../controllers/authController.js";
 import { protectUser } from "../middleware/auth.js";
@@ -18,6 +20,8 @@ import { loginRateLimiter, otpRateLimiter } from "../middleware/rateLimiter.js";
 import {
   sendOtpSchema,
   verifyOtpSchema,
+  forgotPasswordSchema,
+  resetPasswordSchema,
   googleAuthSchema,
   sendAdminOtpSchema,
   verifyAdminOtpSchema,
@@ -32,6 +36,8 @@ authRouter.post("/verify-signup-otp", otpRateLimiter, verifySignupOtp);
 // Direct Password & Admin Login Endpoints
 authRouter.post("/register-password", loginRateLimiter, registerWithPassword);
 authRouter.post("/login-password", loginRateLimiter, loginWithPassword);
+authRouter.post("/forgot-password", otpRateLimiter, validate(forgotPasswordSchema), forgotPassword);
+authRouter.post("/reset-password", otpRateLimiter, validate(resetPasswordSchema), resetPassword);
 authRouter.post("/admin-login", loginRateLimiter, loginAdminDirect);
 
 /**

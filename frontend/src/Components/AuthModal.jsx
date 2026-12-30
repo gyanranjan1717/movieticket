@@ -25,6 +25,10 @@ const AuthModal = () => {
   const [useOtpLogin, setUseOtpLogin] = useState(false);
   const [otpStep, setOtpStep] = useState(1); // 1: Enter Email, 2: Enter OTP
 
+  // Forgot Password Multi-Step (1: Enter Email, 2: Verify OTP & Set New Password)
+  const [useForgotPassword, setUseForgotPassword] = useState(false);
+  const [forgotStep, setForgotStep] = useState(1);
+
   // Signup Multi-Step (1: Details, 2: Verification OTP)
   const [signupStep, setSignupStep] = useState(1);
   const [resendCooldown, setResendCooldown] = useState(0);
@@ -33,7 +37,10 @@ const AuthModal = () => {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
   const [otp, setOtp] = useState("");
   const [adminKey, setAdminKey] = useState("");
   const [showAdminKey, setShowAdminKey] = useState(false);
@@ -54,13 +61,19 @@ const AuthModal = () => {
     setName("");
     setEmail("");
     setPassword("");
+    setNewPassword("");
+    setConfirmPassword("");
+    setShowPassword(false);
+    setShowNewPassword(false);
     setOtp("");
     setAdminKey("");
     setShowAdminKey(false);
     setOtpStep(1);
+    setForgotStep(1);
     setSignupStep(1);
     setResendCooldown(0);
     setUseOtpLogin(false);
+    setUseForgotPassword(false);
     setActiveTab("login");
     setIsAuthModalOpen(false);
   };
@@ -268,6 +281,80 @@ const AuthModal = () => {
     }
   };
 
+  // 5. Forgot Password Step 1: Send Reset OTP
+  const handleRequestPasswordResetOtp = async (e) => {
+    if (e) e.preventDefault();
+    if (!email || !email.includes("@")) {
+      toast.error("Please enter a valid email address");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const { data } = await axios.post("/api/auth/forgot-password", {
+        email: email.trim().toLowerCase(),
+      });
+
+      if (data.success) {
+        toast.success(data.message || "Password reset code sent! Check Inbox or Spam.");
+        if (data.devOtp) {
+          console.log("🔑 [ShowTime Dev Mode Password Reset OTP]:", data.devOtp);
+        }
+        setForgotStep(2);
+        setResendCooldown(30);
+      } else {
+        toast.error(data.message || "Failed to send password reset code");
+      }
+    } catch (error) {
+      toast.error(error.response?.data?.message || "Failed to send password reset code");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Forgot Password Step 2: Verify OTP & Update Password
+  const handleResetPassword = async (e) => {
+    e.preventDefault();
+    if (!otp || String(otp).trim().length !== 6) {
+      toast.error("Please enter the 6-digit verification code");
+      return;
+    }
+    if (!newPassword || newPassword.length < 6) {
+      toast.error("New password must be at least 6 characters");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      toast.error("Passwords do not match");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const { data } = await axios.post("/api/auth/reset-password", {
+        email: email.trim().toLowerCase(),
+        otp: String(otp).trim(),
+        newPassword,
+      });
+
+      if (data.success) {
+        toast.success(data.message || "Password reset successfully! Please sign in.");
+        setPassword("");
+        setNewPassword("");
+        setConfirmPassword("");
+        setOtp("");
+        setForgotStep(1);
+        setUseForgotPassword(false);
+        setResendCooldown(0);
+      } else {
+        toast.error(data.message || "Failed to reset password");
+      }
+    } catch (error) {
+      toast.error(error.response?.data?.message || "Failed to reset password");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   // Google OAuth Handler
   const handleGoogleSuccess = async (credentialResponse) => {
     try {
@@ -308,7 +395,9 @@ const AuthModal = () => {
             onClick={() => {
               setActiveTab("login");
               setUseOtpLogin(false);
+              setUseForgotPassword(false);
               setOtpStep(1);
+              setForgotStep(1);
             }}
             className={`flex-1 py-2 text-xs font-bold rounded-xl transition cursor-pointer ${
               activeTab === "login"
@@ -324,7 +413,9 @@ const AuthModal = () => {
             onClick={() => {
               setActiveTab("signup");
               setUseOtpLogin(false);
+              setUseForgotPassword(false);
               setOtpStep(1);
+              setForgotStep(1);
               setSignupStep(1);
             }}
             className={`flex-1 py-2 text-xs font-bold rounded-xl transition cursor-pointer ${
@@ -341,7 +432,9 @@ const AuthModal = () => {
             onClick={() => {
               setActiveTab("admin");
               setUseOtpLogin(false);
+              setUseForgotPassword(false);
               setOtpStep(1);
+              setForgotStep(1);
               setSignupStep(1);
             }}
             className={`flex-1 flex items-center justify-center gap-1.5 py-2 text-xs font-bold rounded-xl transition cursor-pointer ${
@@ -366,7 +459,11 @@ const AuthModal = () => {
           </div>
           <h2 className="text-xl md:text-2xl font-extrabold text-white tracking-tight">
             {activeTab === "login"
-              ? "Welcome Back to ShowTime"
+              ? useForgotPassword
+                ? forgotStep === 1
+                  ? "Reset Your Password"
+                  : "Create New Password"
+                : "Welcome Back to ShowTime"
               : activeTab === "signup"
               ? signupStep === 1
                 ? "Create Your ShowTime Account"
@@ -375,7 +472,11 @@ const AuthModal = () => {
           </h2>
           <p className="text-xs text-gray-400 mt-1">
             {activeTab === "login"
-              ? "Sign in with your email and password or Google"
+              ? useForgotPassword
+                ? forgotStep === 1
+                  ? "Enter your registered email to receive a reset code"
+                  : `Enter the 6-digit code sent to ${email}`
+                : "Sign in with your email and password or Google"
               : activeTab === "signup"
               ? signupStep === 1
                 ? "Join ShowTime for instant movie bookings & VIP perks"
@@ -385,7 +486,7 @@ const AuthModal = () => {
         </div>
 
         {/* ================= USER SIGN IN (LOGIN) ================= */}
-        {activeTab === "login" && !useOtpLogin && (
+        {activeTab === "login" && !useOtpLogin && !useForgotPassword && (
           <form onSubmit={handlePasswordLogin} className="space-y-4">
             <div>
               <label className="block text-xs font-medium text-gray-400 mb-1.5">
@@ -405,9 +506,24 @@ const AuthModal = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-gray-400 mb-1.5">
-                Password
-              </label>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-xs font-medium text-gray-400">
+                  Password
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUseForgotPassword(true);
+                    setForgotStep(1);
+                    setOtp("");
+                    setNewPassword("");
+                    setConfirmPassword("");
+                  }}
+                  className="text-xs text-primary hover:underline font-medium cursor-pointer"
+                >
+                  Forgot password?
+                </button>
+              </div>
               <div className="relative">
                 <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
                 <input
@@ -722,6 +838,159 @@ const AuthModal = () => {
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
+        )}
+
+        {/* ================= FORGOT / RESET PASSWORD ================= */}
+        {useForgotPassword && activeTab === "login" && (
+          <div>
+            {forgotStep === 1 ? (
+              <form onSubmit={handleRequestPasswordResetOtp} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-medium text-gray-400 mb-1.5">
+                    Registered Email Address
+                  </label>
+                  <div className="relative">
+                    <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
+                    <input
+                      type="email"
+                      required
+                      placeholder="your.email@example.com"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      className="w-full bg-gray-950 border border-gray-800 rounded-xl pl-10 pr-4 py-2.5 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-primary transition"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-primary hover:bg-primary/90 text-white text-sm font-bold shadow-lg shadow-primary/30 transition cursor-pointer disabled:opacity-60"
+                >
+                  {loading ? "Sending Reset Code..." : "Send Reset Code"}
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+
+                <div className="text-center pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUseForgotPassword(false);
+                      setForgotStep(1);
+                    }}
+                    className="text-xs text-gray-400 hover:text-primary transition underline cursor-pointer"
+                  >
+                    ← Back to Password Login
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <form onSubmit={handleResetPassword} className="space-y-4 animate-in fade-in duration-200">
+                <div className="bg-gray-950/60 border border-gray-800 p-3 rounded-2xl text-center">
+                  <p className="text-xs text-gray-400">
+                    Reset code sent to:
+                  </p>
+                  <p className="text-sm font-semibold text-white mt-0.5 break-all">
+                    {email}
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-gray-400 mb-1.5 text-center">
+                    6-Digit Verification Code
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    autoFocus
+                    maxLength={6}
+                    placeholder="------"
+                    value={otp}
+                    onChange={(e) => setOtp(e.target.value.replace(/\D/g, ""))}
+                    className="w-full bg-gray-950 border border-primary/60 rounded-xl py-2.5 text-center text-2xl font-mono tracking-[0.4em] text-white focus:outline-none focus:border-primary transition"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-gray-400 mb-1.5">
+                    New Password
+                  </label>
+                  <div className="relative">
+                    <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
+                    <input
+                      type={showNewPassword ? "text" : "password"}
+                      required
+                      placeholder="At least 6 characters"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      className="w-full bg-gray-950 border border-gray-800 rounded-xl pl-10 pr-10 py-2.5 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-primary transition"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowNewPassword(!showNewPassword)}
+                      className="absolute right-3.5 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300 transition"
+                    >
+                      {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-gray-400 mb-1.5">
+                    Confirm New Password
+                  </label>
+                  <div className="relative">
+                    <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
+                    <input
+                      type={showNewPassword ? "text" : "password"}
+                      required
+                      placeholder="Re-enter your new password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      className="w-full bg-gray-950 border border-gray-800 rounded-xl pl-10 pr-4 py-2.5 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-primary transition"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={loading || otp.length < 6}
+                  className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-primary hover:bg-primary/90 text-white text-sm font-bold shadow-lg shadow-primary/30 transition cursor-pointer disabled:opacity-60"
+                >
+                  {loading ? "Updating Password..." : "Reset Password"}
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+
+                <div className="flex items-center justify-between text-xs pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setForgotStep(1);
+                      setOtp("");
+                    }}
+                    className="text-gray-400 hover:text-white transition underline cursor-pointer"
+                  >
+                    ← Change Email
+                  </button>
+
+                  {resendCooldown > 0 ? (
+                    <span className="text-gray-500 font-mono">
+                      Resend in {resendCooldown}s
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={handleRequestPasswordResetOtp}
+                      className="text-primary hover:underline font-semibold cursor-pointer"
+                    >
+                      Resend code
+                    </button>
+                  )}
+                </div>
+              </form>
+            )}
+          </div>
         )}
 
         {/* ================= OPTIONAL OTP LOGIN ================= */}
