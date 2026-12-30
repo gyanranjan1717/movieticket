@@ -3,7 +3,7 @@ import bcrypt from "bcryptjs";
 import User from "../models/User.js";
 import Otp from "../models/Otp.js";
 import sendEmail from "../configs/nodeMailer.js";
-import { sendSignupOtpEmail, sendWelcomeEmail } from "../services/emailService.js";
+import { sendSignupOtpEmail, sendPasswordResetOtpEmail, sendWelcomeEmail } from "../services/emailService.js";
 import jwt from "jsonwebtoken";
 import { OAuth2Client } from "google-auth-library";
 import dotenv from "dotenv";
@@ -76,7 +76,14 @@ export const sendSignupOtp = async (req, res) => {
     });
 
     // Send verification OTP email
-    await sendSignupOtpEmail(cleanEmail, displayName, generatedOtp);
+    const emailSent = await sendSignupOtpEmail(cleanEmail, displayName, generatedOtp);
+    if (!emailSent) {
+      await Otp.deleteMany({ email: cleanEmail, purpose: "signup" });
+      return res.status(500).json({
+        success: false,
+        message: "Failed to send verification email. Please try again later.",
+      });
+    }
 
     return res.status(200).json({
       success: true,
@@ -198,7 +205,8 @@ export const loginWithPassword = async (req, res) => {
       return res.status(400).json({ success: false, message: "Email and password are required" });
     }
 
-    const user = await User.findOne({ email });
+    const cleanEmail = email.trim().toLowerCase();
+    const user = await User.findOne({ email: cleanEmail });
     if (!user) {
       return res.status(404).json({ success: false, message: "No account found with this email. Please sign up." });
     }
@@ -240,6 +248,116 @@ export const loginWithPassword = async (req, res) => {
   }
 };
 
+// Forgot Password Step 1: Send 6-digit Password Reset OTP
+export const forgotPassword = async (req, res) => {
+  try {
+    const { email } = req.body;
+    if (!email || !email.includes("@")) {
+      return res.status(400).json({ success: false, message: "Valid email address is required" });
+    }
+
+    const cleanEmail = email.trim().toLowerCase();
+    const user = await User.findOne({ email: cleanEmail });
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: "No account found with this email. Please sign up first.",
+      });
+    }
+
+    const generatedOtp = Math.floor(100000 + Math.random() * 900000).toString();
+
+    await Otp.deleteMany({ email: cleanEmail, purpose: "password_reset" });
+    await Otp.create({
+      email: cleanEmail,
+      otp: generatedOtp,
+      purpose: "password_reset",
+    });
+
+    const emailSent = await sendPasswordResetOtpEmail(
+      cleanEmail,
+      user.name || cleanEmail.split("@")[0],
+      generatedOtp
+    );
+
+    if (!emailSent) {
+      await Otp.deleteMany({ email: cleanEmail, purpose: "password_reset" });
+      return res.status(500).json({
+        success: false,
+        message: "Failed to send password reset email. Please try again later.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: `Password reset code sent to ${cleanEmail}. Check your Inbox, Updates, or Spam folder.`,
+      ...(process.env.NODE_ENV !== "production" && { devOtp: generatedOtp }),
+    });
+  } catch (error) {
+    console.error("Error in forgotPassword:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to process password reset request",
+      error: error.message,
+    });
+  }
+};
+
+// Forgot Password Step 2: Verify OTP and Update Password
+export const resetPassword = async (req, res) => {
+  try {
+    const { email, otp, newPassword } = req.body;
+    if (!email || !email.includes("@")) {
+      return res.status(400).json({ success: false, message: "Valid email address is required" });
+    }
+    if (!otp || String(otp).trim().length !== 6) {
+      return res.status(400).json({ success: false, message: "A valid 6-digit verification code is required" });
+    }
+    if (!newPassword || newPassword.length < 6) {
+      return res.status(400).json({ success: false, message: "New password must be at least 6 characters" });
+    }
+
+    const cleanEmail = email.trim().toLowerCase();
+
+    const otpRecord = await Otp.findOne({
+      email: cleanEmail,
+      otp: String(otp).trim(),
+      purpose: "password_reset",
+    });
+
+    if (!otpRecord) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid or expired verification code. Please request a new code.",
+      });
+    }
+
+    const user = await User.findOne({ email: cleanEmail });
+    if (!user) {
+      await Otp.deleteOne({ _id: otpRecord._id });
+      return res.status(404).json({ success: false, message: "Account not found." });
+    }
+
+    // Delete OTP immediately to prevent reuse
+    await Otp.deleteOne({ _id: otpRecord._id });
+
+    user.password = await hashPassword(newPassword);
+    await user.save();
+
+    return res.status(200).json({
+      success: true,
+      message: "Password reset successfully! You can now sign in with your new password.",
+    });
+  } catch (error) {
+    console.error("Error in resetPassword:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to reset password",
+      error: error.message,
+    });
+  }
+};
+
 // Direct Admin Login with Secret Key
 export const loginAdminDirect = async (req, res) => {
   try {
@@ -256,13 +374,14 @@ export const loginAdminDirect = async (req, res) => {
       });
     }
 
-    let user = await User.findOne({ email });
+    const cleanEmail = email.trim().toLowerCase();
+    let user = await User.findOne({ email: cleanEmail });
     if (!user) {
-      const defaultName = name || email.split("@")[0];
+      const defaultName = name || cleanEmail.split("@")[0];
       user = await User.create({
         _id: "adm_" + Date.now() + "_" + Math.random().toString(36).substr(2, 5),
         name: defaultName,
-        email,
+        email: cleanEmail,
         password: password ? await hashPassword(password) : null,
         image: `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(defaultName)}`,
         role: "admin",
@@ -302,16 +421,18 @@ export const sendOtp = async (req, res) => {
       return res.status(400).json({ success: false, message: "Valid email address is required" });
     }
 
+    const cleanEmail = email.trim().toLowerCase();
+
     // Generate random 6-digit numeric OTP
     const generatedOtp = Math.floor(100000 + Math.random() * 900000).toString();
 
-    // Delete any existing OTPs for this email
-    await Otp.deleteMany({ email });
+    // Delete any existing login OTPs for this email (without wiping signup/cancellation OTPs)
+    await Otp.deleteMany({ email: cleanEmail, purpose: "auth" });
 
     // Save new OTP with 5 minute TTL
-    await Otp.create({ email, otp: generatedOtp });
+    await Otp.create({ email: cleanEmail, otp: generatedOtp, purpose: "auth" });
 
-    // Send Email using NodeMailer (Brevo SMTP)
+    // Send Email using configured email provider (Brevo/Resend API or SMTP)
     const emailBody = `
       <div style="font-family: Arial, sans-serif; padding: 20px; color: #333;">
         <h2 style="color: #F84565;">ShowTime Ticket Booking Verification</h2>
@@ -325,11 +446,11 @@ export const sendOtp = async (req, res) => {
       </div>
     `;
 
-    await sendEmail(email, "Your ShowTime Login Verification Code", emailBody);
+    await sendEmail(cleanEmail, "Your ShowTime Login Verification Code", emailBody);
 
     return res.status(200).json({
       success: true,
-      message: `Verification code sent to ${email}`,
+      message: `Verification code sent to ${cleanEmail}`,
     });
   } catch (error) {
     console.error("Error sending OTP:", error);
@@ -349,8 +470,10 @@ export const verifyOtp = async (req, res) => {
       return res.status(400).json({ success: false, message: "Email and OTP code are required" });
     }
 
+    const cleanEmail = email.trim().toLowerCase();
+
     // Find OTP record
-    const otpRecord = await Otp.findOne({ email, otp });
+    const otpRecord = await Otp.findOne({ email: cleanEmail, otp: String(otp).trim(), purpose: "auth" });
     if (!otpRecord) {
       return res.status(400).json({ success: false, message: "Invalid or expired OTP code" });
     }
@@ -359,14 +482,14 @@ export const verifyOtp = async (req, res) => {
     await Otp.deleteOne({ _id: otpRecord._id });
 
     // Find or create User
-    let user = await User.findOne({ email });
+    let user = await User.findOne({ email: cleanEmail });
 
     if (!user) {
-      const defaultName = name || email.split("@")[0];
+      const defaultName = name || cleanEmail.split("@")[0];
       user = await User.create({
         _id: "usr_" + Date.now() + "_" + Math.random().toString(36).substr(2, 5),
         name: defaultName,
-        email,
+        email: cleanEmail,
         image: `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(defaultName)}`,
         role: "user",
         favorites: [],
@@ -423,13 +546,14 @@ export const googleAuth = async (req, res) => {
       return res.status(400).json({ success: false, message: "Could not extract email from Google token" });
     }
 
-    let user = await User.findOne({ email });
+    const cleanEmail = email.trim().toLowerCase();
+    let user = await User.findOne({ email: cleanEmail });
 
     if (!user) {
       user = await User.create({
         _id: "usr_g_" + Date.now() + "_" + Math.random().toString(36).substr(2, 5),
-        name: name || email.split("@")[0],
-        email,
+        name: name || cleanEmail.split("@")[0],
+        email: cleanEmail,
         image: picture || `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(name || email)}`,
         role: "user",
         favorites: [],
@@ -501,16 +625,18 @@ export const sendAdminOtp = async (req, res) => {
       });
     }
 
+    const cleanEmail = email.trim().toLowerCase();
+
     // Generate random 6-digit numeric OTP
     const generatedOtp = Math.floor(100000 + Math.random() * 900000).toString();
 
     // Delete any existing OTPs for this email
-    await Otp.deleteMany({ email });
+    await Otp.deleteMany({ email: cleanEmail, purpose: "auth" });
 
     // Save new OTP with 5 minute TTL
-    await Otp.create({ email, otp: generatedOtp });
+    await Otp.create({ email: cleanEmail, otp: generatedOtp, purpose: "auth" });
 
-    // Send Email to Admin using NodeMailer
+    // Send Email to Admin
     const emailBody = `
       <div style="font-family: Arial, sans-serif; padding: 24px; background-color: #111827; color: #ffffff; border-radius: 12px; max-width: 500px;">
         <div style="background-color: #F84565; color: #fff; display: inline-block; padding: 4px 12px; border-radius: 20px; font-size: 12px; font-weight: bold; margin-bottom: 12px;">
@@ -530,11 +656,11 @@ export const sendAdminOtp = async (req, res) => {
       </div>
     `;
 
-    await sendEmail(email, "🔑 ShowTime Admin Verification Code", emailBody);
+    await sendEmail(cleanEmail, "🔑 ShowTime Admin Verification Code", emailBody);
 
     return res.status(200).json({
       success: true,
-      message: `Admin verification code sent to ${email}`,
+      message: `Admin verification code sent to ${cleanEmail}`,
     });
   } catch (error) {
     console.error("Error sending Admin OTP:", error);
@@ -562,8 +688,10 @@ export const verifyAdminOtp = async (req, res) => {
       });
     }
 
+    const cleanEmail = email.trim().toLowerCase();
+
     // Find OTP record
-    const otpRecord = await Otp.findOne({ email, otp });
+    const otpRecord = await Otp.findOne({ email: cleanEmail, otp: String(otp).trim(), purpose: "auth" });
     if (!otpRecord) {
       return res.status(400).json({ success: false, message: "Invalid or expired OTP code" });
     }
@@ -572,14 +700,14 @@ export const verifyAdminOtp = async (req, res) => {
     await Otp.deleteOne({ _id: otpRecord._id });
 
     // Find or create User with Admin role
-    let user = await User.findOne({ email });
+    let user = await User.findOne({ email: cleanEmail });
 
     if (!user) {
-      const defaultName = name || email.split("@")[0];
+      const defaultName = name || cleanEmail.split("@")[0];
       user = await User.create({
         _id: "adm_" + Date.now() + "_" + Math.random().toString(36).substr(2, 5),
         name: defaultName,
-        email,
+        email: cleanEmail,
         image: `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(defaultName)}`,
         role: "admin",
         favorites: [],
